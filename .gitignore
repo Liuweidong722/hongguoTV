@@ -1,0 +1,17 @@
+# 本地工作区数据
+.workbuddy-ai/
+
+# 签名密钥（不公开）
+signing/
+*.jks
+*.keystore
+
+# 构建产物与缓存
+hongguoTV/kotlin-tv/.gradle/
+hongguoTV/kotlin-tv/.kotlin/
+hongguoTV/kotlin-tv/build/
+hongguoTV/kotlin-tv/app/build/
+hongguoTV/kotlin-tv/core/build/
+hongguoTV/kotlin-tv/local.properties
+**/.idea/
+*.log
