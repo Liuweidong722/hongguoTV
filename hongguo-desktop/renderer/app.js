@@ -76,6 +76,9 @@ const S = {
   rankBoard: 'real', rankItems: [], rankPage: 0, rankHasMore: false, rankLoading: false,
   query: '', searchType: 'short', searching: false,
   library: { history: [], favorites: [] }, libTab: 'history',
+  account: { signedIn: false, validating: false, statusText: '未登录', profile: null, historyCount: 0, favoritesCount: 0 },
+  cloud: { history: [], favorites: [], historyAt: 0, favoritesAt: 0, loading: false, error: '' },
+  qr: { session: '', deadline: 0, polling: false, timer: null, countdown: null, seq: 0 },
   detail: null,
   settings: { quality: 1080 },
 };
@@ -379,7 +382,294 @@ async function fetchSearch(page, reset) {
   }
 }
 
-/* ================= 我的（历史 / 收藏） ================= */
+/* ================= 红果账号（扫码登录 / 云端记录） ================= */
+const LIB_TABS = [
+  { key: 'history', label: '观看历史' },
+  { key: 'favorites', label: '我的收藏' },
+  { key: 'cloud-history', label: '云端记录' },
+  { key: 'cloud-favorites', label: '云端收藏' },
+];
+const isCloudTab = (tab) => tab === 'cloud-history' || tab === 'cloud-favorites';
+const cloudKindOf = (tab) => (tab === 'cloud-favorites' ? 'favorites' : 'history');
+
+async function loadAccount() {
+  try { S.account = await api('/api/account'); } catch (_) { /* 保持旧状态 */ }
+  updateSideAccount();
+  if ($('#account-card')) renderAccountCard();
+  return S.account;
+}
+
+function updateSideAccount() {
+  const a = S.account || {};
+  const avatar = $('#side-avatar'), name = $('#side-account-name'), sub = $('#side-account-sub');
+  if (!avatar || !name || !sub) return;
+  const p = a.profile;
+  if (a.signedIn && p) {
+    avatar.classList.add('logged');
+    avatar.innerHTML = p.avatarUrl
+      ? `<img referrerpolicy="no-referrer" src="${esc(p.avatarUrl)}" alt="">`
+      : esc((p.nickname || '果').slice(0, 1));
+    name.textContent = p.nickname || '红果用户';
+    sub.textContent = `云端 ${a.historyCount || 0} 部记录 · ${a.favoritesCount || 0} 部收藏`;
+  } else {
+    avatar.classList.remove('logged');
+    avatar.textContent = '果';
+    name.textContent = a.validating ? '验证登录态…' : '未登录';
+    sub.textContent = a.validating ? '正在验证红果账号' : '点此登录红果账号';
+  }
+}
+
+function accountCardHtml() {
+  const a = S.account || {};
+  const p = a.profile;
+  if (a.signedIn && p) {
+    const avatar = p.avatarUrl
+      ? `<img referrerpolicy="no-referrer" src="${esc(p.avatarUrl)}" alt="">`
+      : esc((p.nickname || '果').slice(0, 1));
+    return `<div class="account-card" id="account-card">
+      <div class="account-card-main">
+        <div class="account-avatar-lg">${avatar}</div>
+        <div>
+          <div class="account-card-name">${esc(p.nickname || '红果用户')}<span class="account-badge ok">已登录</span></div>
+          <div class="account-card-desc">云端已读取 ${a.historyCount || 0} 部观看记录、${a.favoritesCount || 0} 部收藏。云端记录只读展示；本机记录与收藏可手动同步到云端。</div>
+        </div>
+      </div>
+      <div class="account-actions">
+        <button class="btn btn-soft" data-act="acc-refresh">刷新云端</button>
+        <button class="btn btn-soft" data-act="acc-sync-history">同步本机记录</button>
+        <button class="btn btn-soft" data-act="acc-sync-fav">同步本机收藏</button>
+        <button class="btn btn-ghost" data-act="acc-logout">退出登录</button>
+      </div>
+    </div>`;
+  }
+  if (a.validating) {
+    return `<div class="account-card" id="account-card"><div class="account-card-main">
+      <div class="account-avatar-lg"><div class="spinner" style="width:22px;height:22px;border-width:3px"></div></div>
+      <div><div class="account-card-name">正在验证登录态…</div><div class="account-card-desc">正在恢复上次登录的红果账号，请稍候</div></div>
+    </div></div>`;
+  }
+  return `<div class="account-card" id="account-card">
+    <div class="account-card-main">
+      <div class="account-avatar-lg">果</div>
+      <div>
+        <div class="account-card-name">红果账号<span class="account-badge">未登录</span></div>
+        <div class="account-card-desc">扫码登录后，可查看云端观看记录与收藏，并把本机记录、收藏同步到云端，换台电脑也能接着看</div>
+      </div>
+    </div>
+    <div class="account-actions"><button class="btn btn-primary" data-act="acc-login">${I.search}<span>扫码登录</span></button></div>
+  </div>`;
+}
+
+function renderAccountCard() {
+  const card = $('#account-card');
+  if (!card) return;
+  const holder = document.createElement('div');
+  holder.innerHTML = accountCardHtml();
+  card.replaceWith(holder.firstElementChild);
+}
+
+async function refreshAccount(btn) {
+  if (!S.account.signedIn) { openLoginModal(); return; }
+  if (btn) { btn.disabled = true; btn.textContent = '刷新中…'; }
+  try {
+    await api('/api/account/refresh', { method: 'POST' });
+    S.cloud.history = []; S.cloud.favorites = []; S.cloud.error = '';
+    await loadAccount();
+    toast('已刷新云端记录与收藏');
+    if (S.page === 'library' && isCloudTab(S.libTab)) await loadCloud(cloudKindOf(S.libTab), true);
+    else if (S.page === 'library') renderLibrary();
+  } catch (e) {
+    await loadAccount();
+    if (S.page === 'library') renderLibrary();
+    toast(e.message || '刷新失败');
+  } finally {
+    if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = '刷新云端'; }
+  }
+}
+
+async function syncAccount(what, btn) {
+  if (!S.account.signedIn) { openLoginModal(); return; }
+  const label = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '同步中…'; }
+  try {
+    const res = await postJson('/api/account/sync', { what });
+    const name = what === 'favorites' ? '收藏' : '观看记录';
+    if (res.pushed || res.failed) {
+      const parts = [`上传 ${res.pushed} 部`];
+      if (res.skipped) parts.push(`跳过 ${res.skipped} 部`);
+      if (res.failed) parts.push(`失败 ${res.failed} 部`);
+      toast(`同步完成：${name}${parts.join('，')}`);
+    } else {
+      toast(`云端已是最新，无需上传${name}`);
+    }
+    if (what === 'favorites') S.cloud.favorites = []; else S.cloud.history = [];
+    await loadAccount();
+    if (S.page === 'library') {
+      if (S.libTab === (what === 'favorites' ? 'cloud-favorites' : 'cloud-history')) await loadCloud(what === 'favorites' ? 'favorites' : 'history', true);
+      else renderLibrary();
+    }
+  } catch (e) {
+    toast(e.message || '同步失败');
+  } finally {
+    if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = label; }
+  }
+}
+
+async function logoutAccount() {
+  try {
+    await api('/api/account/logout', { method: 'POST' });
+    S.cloud = { history: [], favorites: [], historyAt: 0, favoritesAt: 0, loading: false, error: '' };
+    await loadAccount();
+    if (isCloudTab(S.libTab)) S.libTab = 'history';
+    renderLibTabs();
+    if (S.page === 'library') renderLibrary();
+    toast('已退出红果账号');
+  } catch (e) { toast(e.message || '退出失败'); }
+}
+
+async function loadCloud(kind, force = false) {
+  if (!S.account.signedIn) { renderLibrary(); return; }
+  const key = kind === 'favorites' ? 'favorites' : 'history';
+  S.cloud.loading = true; S.cloud.error = '';
+  if (S.page === 'library') renderLibrary();
+  try {
+    const res = await getJson(key === 'history' ? '/api/account/history' : '/api/account/favorites', force ? { refresh: 1 } : undefined);
+    S.cloud[key] = res.items || [];
+    if (key === 'history') S.cloud.historyAt = Date.now(); else S.cloud.favoritesAt = Date.now();
+  } catch (e) {
+    S.cloud.error = e.message || '云端读取失败';
+    if (/登录态|重新登录/.test(S.cloud.error)) await loadAccount();
+  } finally {
+    S.cloud.loading = false;
+  }
+  if (S.page === 'library') renderLibrary();
+}
+
+/* ---------- 扫码登录弹窗 ---------- */
+function stopQr() {
+  S.qr.seq++;
+  clearTimeout(S.qr.timer); clearInterval(S.qr.countdown);
+  S.qr.timer = null; S.qr.countdown = null; S.qr.polling = false; S.qr.session = '';
+}
+
+function closeLoginModal() {
+  stopQr();
+  if (!$('#modal').classList.contains('hidden')) closeModal();
+}
+
+function openLoginModal() {
+  if (S.account.signedIn) { toast('已登录：' + ((S.account.profile || {}).nickname || '红果用户')); return; }
+  stopQr();
+  const m = $('#modal');
+  m.classList.remove('hidden');
+  m.innerHTML = `<div class="modal qr-modal">
+    <div class="modal-head"><div class="modal-title">红果账号扫码登录</div><button class="icon-btn" id="modal-close">${I.close}</button></div>
+    <div class="qr-body">
+      <div class="qr-box" id="qr-box"><div class="spinner"></div></div>
+      <div class="qr-side">
+        <div class="qr-side-title">用手机红果 App 扫码</div>
+        <ol class="qr-steps">
+          <li>打开手机上的红果短剧 App</li>
+          <li>进入「我的」→ 右上角菜单 →「扫一扫」</li>
+          <li>扫描左侧二维码，并在手机上确认登录</li>
+        </ol>
+        <div class="qr-status" id="qr-status">正在获取二维码…</div>
+        <div class="qr-timer" id="qr-timer"></div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" id="qr-cancel">取消</button>
+      <button class="btn btn-soft" id="qr-refresh">刷新二维码</button>
+    </div>
+  </div>`;
+  $('#modal-close').onclick = closeLoginModal;
+  $('#qr-cancel').onclick = closeLoginModal;
+  $('#qr-refresh').onclick = () => startQrLogin();
+  m.onclick = (e) => { if (e.target === m) closeLoginModal(); };
+  startQrLogin();
+}
+
+function qrExpired(message) {
+  S.qr.seq++;
+  clearTimeout(S.qr.timer); clearInterval(S.qr.countdown);
+  S.qr.timer = null; S.qr.countdown = null; S.qr.session = '';
+  const box = $('#qr-box');
+  if (!box) return;
+  box.classList.add('dim');
+  if (!box.querySelector('.qr-overlay')) {
+    const ov = document.createElement('div');
+    ov.className = 'qr-overlay';
+    ov.textContent = message;
+    box.appendChild(ov);
+  }
+  const st = $('#qr-status'); if (st) { st.className = 'qr-status'; st.textContent = message; }
+  const tm = $('#qr-timer'); if (tm) tm.textContent = '';
+}
+
+async function startQrLogin() {
+  stopQr();
+  const seq = S.qr.seq;
+  const box = $('#qr-box'), status = $('#qr-status'), timer = $('#qr-timer');
+  if (!box) return;
+  box.classList.remove('dim');
+  box.innerHTML = '<div class="spinner"></div>';
+  status.className = 'qr-status'; status.textContent = '正在获取二维码…'; timer.textContent = '';
+  try {
+    const res = await postJson('/api/account/qr', {});
+    if (seq !== S.qr.seq || $('#qr-box') !== box) return;
+    S.qr.session = res.session;
+    S.qr.deadline = Date.now() + (res.expiresIn || 60) * 1000;
+    box.innerHTML = `<img src="${res.image}" alt="登录二维码">`;
+    status.textContent = '等待扫码…';
+    S.qr.countdown = setInterval(() => {
+      const left = Math.max(0, Math.ceil((S.qr.deadline - Date.now()) / 1000));
+      const t = $('#qr-timer');
+      if (t) t.textContent = left > 0 ? `二维码有效期还剩 ${left} 秒` : '二维码已过期';
+      if (left <= 0) qrExpired('二维码已过期，请点击「刷新二维码」');
+    }, 500);
+    scheduleQrPoll(seq, 1200);
+  } catch (e) {
+    if (seq !== S.qr.seq) return;
+    box.innerHTML = '';
+    box.classList.add('dim');
+    status.textContent = e.message || '获取二维码失败';
+    timer.textContent = '';
+  }
+}
+
+function scheduleQrPoll(seq, delay) {
+  clearTimeout(S.qr.timer);
+  S.qr.timer = setTimeout(() => pollQr(seq), delay);
+}
+
+async function pollQr(seq) {
+  if (seq !== S.qr.seq || !S.qr.session) return;
+  try {
+    const res = await getJson('/api/account/qr/poll', { session: S.qr.session });
+    if (seq !== S.qr.seq) return;
+    if (res.state === 'waiting') { scheduleQrPoll(seq, 2000); return; }
+    if (res.state === 'confirmed') {
+      const p = res.profile || {};
+      stopQr();
+      closeModal();
+      await loadAccount();
+      if (S.page === 'library') {
+        if (!isCloudTab(S.libTab)) { S.libTab = 'cloud-history'; renderLibTabs(); }
+        await loadCloud(cloudKindOf(S.libTab), true);
+      } else {
+        updateSideAccount();
+      }
+      toast(`已登录：${p.nickname || '红果用户'}`);
+      return;
+    }
+    qrExpired(res.error || (res.state === 'expired' ? '二维码已过期，请点击「刷新二维码」' : '扫码登录未完成，请刷新重试'));
+  } catch (e) {
+    if (seq !== S.qr.seq) return;
+    scheduleQrPoll(seq, 2500);
+  }
+}
+
+/* ================= 我的（本机历史 / 收藏 + 云端记录） ================= */
 function renderLibTabs() {
   $$('.lib-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === S.libTab));
 }
@@ -389,13 +679,17 @@ async function loadLibrary() {
 async function openLibrary() {
   const seq = ++S.seq;
   $('#content').innerHTML = `
-    <div class="page-head"><div><h1 class="page-title">我的</h1><div class="page-desc">观看记录与收藏都保存在这台电脑上</div></div></div>
-    <div class="lib-tabs"><button class="chip-btn lib-tab" data-tab="history">观看历史</button><button class="chip-btn lib-tab" data-tab="favorites">我的收藏</button></div>
+    <div class="page-head"><div><h1 class="page-title">我的</h1><div class="page-desc">观看记录与收藏默认保存在这台电脑上；登录红果账号后可与云端同步</div></div></div>
+    ${accountCardHtml()}
+    <div class="lib-tabs">${LIB_TABS.map((t) => `<button class="chip-btn lib-tab" data-tab="${t.key}">${t.label}</button>`).join('')}</div>
     <div id="lib-body"><div class="state"><div class="spinner"></div><div>正在读取…</div></div></div>`;
   renderLibTabs();
-  await loadLibrary();
+  await Promise.all([loadLibrary(), loadAccount()]);
+  if (seq !== S.seq) return;
+  if (isCloudTab(S.libTab)) await loadCloud(cloudKindOf(S.libTab));
   if (seq === S.seq) renderLibrary();
 }
+
 function renderLibrary() {
   const body = $('#lib-body');
   if (!body) return;
@@ -422,14 +716,63 @@ function renderLibrary() {
         </div>
       </div>`;
     }).join('')}</div>`;
-  } else {
+    return;
+  }
+  if (S.libTab === 'favorites') {
     const list = S.library.favorites || [];
     if (!list.length) {
       body.innerHTML = stateHtml('empty', '收藏夹是空的', '在剧集详情页点「收藏」，喜欢的好剧就会出现在这里');
       return;
     }
     body.innerHTML = `<div class="grid">${list.map((f) => cardHtml({ id: f.id, title: f.title, cover: f.cover, badge: f.badge, tags: f.tags })).join('')}</div>`;
+    return;
   }
+
+  // 云端记录 / 云端收藏（只读）
+  const kind = cloudKindOf(S.libTab);
+  const kindName = kind === 'favorites' ? '收藏' : '观看记录';
+  if (!S.account.signedIn) {
+    body.innerHTML = `<div class="state"><div class="state-icon">${I.empty}</div><div class="state-title">登录后查看云端${kindName}</div><div class="state-desc">扫码登录红果账号，即可读取该账号在红果 App 里的${kindName}（只读展示，不会改动云端数据）</div><button class="btn btn-primary" data-act="acc-login">${I.search}<span>扫码登录</span></button></div>`;
+    return;
+  }
+  if (S.cloud.loading) {
+    body.innerHTML = `<div class="state"><div class="spinner"></div><div>正在读取云端${kindName}…</div></div>`;
+    return;
+  }
+  if (S.cloud.error) {
+    body.innerHTML = `<div class="state"><div class="state-icon">${I.empty}</div><div class="state-title">云端${kindName}读取失败</div><div class="state-desc">${esc(S.cloud.error)}</div><button class="btn btn-soft" data-retry="cloud">${I.retry}<span>重新加载</span></button></div>`;
+    return;
+  }
+  if (kind === 'history') {
+    const list = S.cloud.history || [];
+    if (!list.length) {
+      body.innerHTML = stateHtml('empty', '云端还没有观看记录', '在手机红果 App 或本机看完几集后，点上方「同步本机记录」或「刷新云端」即可看到');
+      return;
+    }
+    body.innerHTML = `<div class="history-list">${list.map((h) => {
+      const pct = h.duration > 0 ? Math.min(100, Math.round(h.position * 100 / h.duration)) : 0;
+      const time = new Date(h.updatedAt || Date.now());
+      const stamp = `${time.getMonth() + 1}月${time.getDate()}日 ${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}`;
+      return `<div class="history-item" data-id="${esc(h.seriesId)}">
+        <div class="history-cover" data-act="open"><div class="poster-ph" style="font-size:24px">${esc((h.title || '?').slice(0, 1))}</div>${h.cover ? `<img referrerpolicy="no-referrer" src="${esc(h.cover)}" alt="">` : ''}</div>
+        <div class="history-body" data-act="open">
+          <div class="history-title">${esc(h.title || '未命名短剧')}<span class="cloud-tag">云端</span></div>
+          <div class="history-meta"><span>看到 第 ${(h.episodeIndex || 0) + 1} 集</span><span>${fmtTime(h.position)}${h.duration ? ' / ' + fmtTime(h.duration) : ''}</span><span>${pct}%</span><span>${stamp}</span></div>
+          <div class="history-bar"><i style="width:${pct}%"></i></div>
+        </div>
+        <div class="history-actions">
+          <button class="btn btn-soft" data-act="open">查看剧集</button>
+        </div>
+      </div>`;
+    }).join('')}</div>`;
+    return;
+  }
+  const favs = S.cloud.favorites || [];
+  if (!favs.length) {
+    body.innerHTML = stateHtml('empty', '云端收藏是空的', '在手机红果 App 收藏短剧，或点上方「同步本机收藏」上传本机收藏');
+    return;
+  }
+  body.innerHTML = `<div class="grid">${favs.map((f) => cardHtml({ id: f.id, title: f.title, cover: f.cover, badge: f.badge, tags: f.tags })).join('')}</div>`;
 }
 
 /* ================= 详情层 ================= */
@@ -599,6 +942,7 @@ async function loadStream(position = 0, quality = null) {
     P.tiers = data.tiers || [];
     P.qNum = data.qNum; P.quality = data.quality || '';
     updateQualityUi();
+    if (data.fallback) toast('官方线路繁忙，已自动切换到官网备用线路');
     const video = v();
     video.src = API + data.playUrl;
     video.load();
@@ -907,12 +1251,12 @@ function openSettings() {
       <span class="section-sub">已开启</span>
     </div>
     <div class="setting-row">
-      <div><div class="setting-name">观看记录与收藏</div><div class="setting-desc">只保存在这台电脑上，不会上传到任何服务器</div></div>
-      <button class="btn btn-soft" id="set-clear-history">清空观看记录</button>
+      <div><div class="setting-name">观看记录与收藏</div><div class="setting-desc">默认只保存在这台电脑上；在「我的」里登录红果账号后可手动同步到云端</div></div>
+      <button class="btn btn-soft" id="set-clear-history">清空本机记录</button>
     </div>
     <div class="setting-row">
       <div><div class="setting-name">关于</div>
-        <p class="about-text">红果TV 电脑版 v1.0.0，基于开源项目 <a class="about-link" id="link-upstream">jycao2/hongguoTV</a>（GPL-3.0）的 0.37.7 内核封装。<br>第三方客户端，与红果官方无关，不提供任何片源，仅调用平台公开接口；剧集版权归平台所有，请仅用于个人学习与测试。</p>
+        <p class="about-text">红果TV 电脑版 v1.1.0，基于开源项目 <a class="about-link" id="link-upstream">jycao2/hongguoTV</a>（GPL-3.0）的 0.37.7 内核封装。<br>第三方客户端，与红果官方无关，不提供任何片源，仅调用平台公开接口；剧集版权归平台所有，请仅用于个人学习与测试。</p>
       </div>
     </div>
     <div class="modal-foot"><button class="btn btn-primary" id="modal-ok">完成</button></div>
@@ -947,8 +1291,13 @@ function closeModal() {
 
 /* ================= 事件委托 ================= */
 async function handleLibAction(act) {
-  const item = act.closest('.history-item');
   const kind = act.dataset.act;
+  if (kind === 'acc-login') { openLoginModal(); return; }
+  if (kind === 'acc-refresh') { refreshAccount(act); return; }
+  if (kind === 'acc-sync-history') { syncAccount('history', act); return; }
+  if (kind === 'acc-sync-fav') { syncAccount('favorites', act); return; }
+  if (kind === 'acc-logout') { logoutAccount(); return; }
+  const item = act.closest('.history-item');
   if (!item) return;
   if (kind === 'open') { openDetail(item.dataset.id); return; }
   if (kind === 'resume') { openDetail(item.dataset.id, { autoPlay: true }); return; }
@@ -966,6 +1315,7 @@ function retryAction(kind) {
   if (kind === 'list') openListPage(S.page);
   else if (kind === 'rank') { S.rankLoading = false; loadRank(true); }
   else if (kind === 'search') { S.searching = false; runSearch(S.query, true); }
+  else if (kind === 'cloud') { loadCloud(cloudKindOf(S.libTab), true); }
 }
 
 function onContentClick(e) {
@@ -1012,6 +1362,10 @@ function onContentClick(e) {
     if (S.libTab !== libTab.dataset.tab) {
       S.libTab = libTab.dataset.tab;
       renderLibTabs();
+      if (isCloudTab(S.libTab) && S.account.signedIn && !S.cloud[cloudKindOf(S.libTab)].length && !S.cloud.loading) {
+        loadCloud(cloudKindOf(S.libTab));
+        return;
+      }
       renderLibrary();
     }
     return;
@@ -1035,6 +1389,12 @@ function init() {
   }
   $$('#nav .nav-item').forEach((btn) => { btn.onclick = () => navigate(btn.dataset.nav); });
   $('#btn-settings').onclick = openSettings;
+  $('#side-account').onclick = () => {
+    navigate('library');
+    if (!S.account.signedIn && !S.account.validating) openLoginModal();
+  };
+  loadAccount();
+  setInterval(() => { if (S.account.validating) loadAccount(); }, 2000);
   $('#global-search').addEventListener('submit', (e) => {
     e.preventDefault();
     const input = $('#global-search-input');

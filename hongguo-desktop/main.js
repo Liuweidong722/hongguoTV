@@ -4,8 +4,13 @@ const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const net = require('net');
+const os = require('os');
 
 const SMOKE = process.argv.includes('--smoke-test');
+if (SMOKE) {
+  // 冒烟测试使用独立的数据目录与单实例锁，不干扰用户正在运行的正式版
+  try { app.setPath('userData', path.join(os.tmpdir(), 'honggo-smoke-' + process.pid)); } catch (_) {}
+}
 const SHOT_ARG = process.argv.find((a) => a.startsWith('--screenshot='));
 const SHOT_PATH = SHOT_ARG ? SHOT_ARG.slice('--screenshot='.length) : '';
 let mainWindow = null;
@@ -115,7 +120,7 @@ function createWindow() {
   mainWindow.setMenuBarVisibility(false);
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWindow.once('ready-to-show', () => {
-    if (!SMOKE || SHOT_PATH) mainWindow.show();
+    if (!SMOKE || SHOT_PATH || process.argv.some((a) => a.startsWith('--shot-'))) mainWindow.show();
   });
   mainWindow.on('closed', () => { mainWindow = null; });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -161,6 +166,7 @@ function createWindow() {
           return a ? a.slice(name.length + 3) : '';
         };
         const shot = async (file) => {
+          await new Promise((r) => setTimeout(r, 500));
           const img = await mainWindow.webContents.capturePage();
           const jpeg = /\.jpe?g$/i.test(file);
           fs.writeFileSync(file, jpeg ? img.toJPEG(84) : img.toPNG());
@@ -202,6 +208,64 @@ function createWindow() {
             return out;
           })()`);
           console.log('SMOKE_PAGES ' + JSON.stringify(pages));
+        }
+        if (process.argv.includes('--smoke-account')) {
+          const acc = await mainWindow.webContents.executeJavaScript(`(async () => {
+            const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+            document.querySelector('[data-nav="library"]').click();
+            await sleep(2500);
+            const out = {};
+            out.cardText = (document.querySelector('#account-card') || {}).innerText || '';
+            out.tabs = Array.from(document.querySelectorAll('.lib-tab')).map((b) => b.textContent);
+            out.side = (document.querySelector('#side-account-name') || {}).textContent || '';
+            const login = document.querySelector('[data-act="acc-login"]');
+            if (login) login.click();
+            await sleep(3500);
+            const box = document.querySelector('#qr-box');
+            out.modalOpen = !document.querySelector('#modal').classList.contains('hidden');
+            out.qrImg = !!(box && box.querySelector('img'));
+            out.qrStatus = (document.querySelector('#qr-status') || {}).textContent || '';
+            out.qrTimer = (document.querySelector('#qr-timer') || {}).textContent || '';
+            return out;
+          })()`);
+          console.log('SMOKE_ACCOUNT ' + JSON.stringify(acc));
+          if (argPath('shot-login')) await shot(argPath('shot-login'));
+          const cloud = await mainWindow.webContents.executeJavaScript(`(async () => {
+            const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+            const c = document.querySelector('#qr-cancel'); if (c) c.click();
+            await sleep(400);
+            const tab = document.querySelector('.lib-tab[data-tab="cloud-history"]');
+            if (tab) tab.click();
+            await sleep(900);
+            return { modalClosed: document.querySelector('#modal').classList.contains('hidden'), body: (document.querySelector('#lib-body') || {}).innerText || '' };
+          })()`);
+          console.log('SMOKE_CLOUD ' + JSON.stringify(cloud));
+          if (argPath('shot-library')) await shot(argPath('shot-library'));
+        }
+        if (process.argv.includes('--smoke-signed')) {
+          const signed = await mainWindow.webContents.executeJavaScript(`(async () => {
+            const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+            document.querySelector('[data-nav="library"]').click();
+            for (let i = 0; i < 40; i++) {
+              await sleep(250);
+              const b = document.querySelector('#lib-body');
+              if (b && !b.innerText.includes('正在读取')) break;
+            }
+            await sleep(600);
+            S.account = { signedIn: true, validating: false, statusText: '已登录', profile: { id: '1', nickname: '红果测试用户', avatarUrl: '' }, historyCount: 1, favoritesCount: 1 };
+            S.cloud.history = [{ seriesId: '7716027118269778969', title: '闪婚老公动了心', cover: '', badge: '全 84 集', tags: '', episodeIndex: 5, position: 42, duration: 117, updatedAt: Date.now() - 3600000 }];
+            S.cloud.favorites = [{ id: '7716027118269778969', title: '闪婚老公动了心', cover: '', badge: '全 84 集', tags: '' }];
+            S.libTab = 'cloud-history';
+            renderLibTabs(); renderAccountCard(); renderLibrary(); updateSideAccount();
+            await sleep(500);
+            return {
+              card: (document.querySelector('#account-card') || {}).innerText || '',
+              body: (document.querySelector('#lib-body') || {}).innerText || '',
+              side: (document.querySelector('#side-account-name') || {}).textContent + ' / ' + (document.querySelector('#side-account-sub') || {}).textContent
+            };
+          })()`);
+          console.log('SMOKE_SIGNED ' + JSON.stringify(signed));
+          if (argPath('shot-signed')) await shot(argPath('shot-signed'));
         }
         if (detailShot || playerShot) {
           await mainWindow.webContents.executeJavaScript(`document.querySelector('#content .card').click()`);
@@ -263,7 +327,7 @@ ipcMain.on('toggle-fullscreen', () => {
   if (mainWindow) mainWindow.setFullScreen(!mainWindow.isFullScreen());
 });
 
-const gotLock = app.requestSingleInstanceLock();
+const gotLock = SMOKE ? true : app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {

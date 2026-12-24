@@ -10,22 +10,26 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 安装包 | [`output/HongguoTV-Setup-1.0.0.exe`](output/HongguoTV-Setup-1.0.0.exe)（约 148 MB，NSIS 安装程序） |
+| 安装包 | [`output/HongguoTV-Setup-1.1.0.exe`](output/HongguoTV-Setup-1.1.0.exe)（约 148 MB，NSIS 安装程序） |
 | 系统要求 | Windows 10 / 11 64 位，无需另装 Java 或浏览器 |
-| 版本 | 1.0.0（Electron 45 + Kotlin/JVM 后端，复用 `:core`） |
-| SHA-256 | `3436d4fcd5e1c19d02fa2f3d93e4785a10762ab9c74cd00d9523939a3ba572aa` |
+| 版本 | 1.1.0（Electron 45 + Kotlin/JVM 后端，复用 `:core`） |
+| SHA-256 | `8326b40e0962e0cc4d976c9e4cf97c1d45ba60636484cb320a5a89ce2452ba0b` |
 
-**安装**：双击 `HongguoTV-Setup-1.0.0.exe` → 选择目录 → 安装，自动创建桌面与开始菜单快捷方式。首次运行如遇 SmartScreen 提示，点「更多信息 → 仍要运行」。
+**安装**：双击 `HongguoTV-Setup-1.1.0.exe` → 选择目录 → 安装，自动创建桌面与开始菜单快捷方式。首次运行如遇 SmartScreen 提示，点「更多信息 → 仍要运行」。已装旧版请先完全退出红果TV 再覆盖安装。
 
-**功能**：首页（今日热门 / 接着看横幅 + 推荐流）、真人剧 / 漫剧 / AI 剧分类与题材筛选、榜单、搜索（短剧 / 漫剧）、详情页（评分热度、完整选集、相关推荐）、播放器（H.264 清晰度切换、0.5x~2x 倍速、选集抽屉、自动连播、进度自动保存续播、全屏、快捷键）、我的（观看记录 / 收藏）、设置（默认清晰度 / 清空历史）。
+**功能**：首页（今日热门 / 接着看横幅 + 推荐流）、真人剧 / 漫剧 / AI 剧分类与题材筛选、榜单、搜索（短剧 / 漫剧）、详情页（评分热度、完整选集、相关推荐）、播放器（H.264 清晰度切换、0.5x~2x 倍速、选集抽屉、自动连播、进度自动保存续播、全屏、快捷键；官方取址限流时自动切换「官网线路」备用直链）、**红果账号**（侧边栏入口 + 「我的」页扫码登录、云端观看记录 / 收藏只读查看、本机记录与收藏手动同步到云端）、我的、设置。
 
-| 详情页 | 播放器 |
+| 详情页 | 播放器（官网备用线路实播） |
 | --- | --- |
 | ![详情页](output/screenshots/02-详情页.jpg) | ![播放器](output/screenshots/03-播放器.jpg) |
 
+| 扫码登录 | 我的与云端记录 |
+| --- | --- |
+| ![扫码登录](output/screenshots/04-扫码登录.jpg) | ![我的与云端记录](output/screenshots/05-我的与云端记录.jpg) |
+
 详细功能、快捷键、数据目录、常见问题见 [`output/电脑版安装说明.md`](output/电脑版安装说明.md)。
 
-> 说明：开发环境验证时，平台播放接口对自动化请求返回空响应（触发「官方播放接口限流」兜底），因此**真实视频解密播放未能在本机实测**；电脑版播放链路直接复用电视版同一套 `RemoteVideo`（AES-CTR CENC 解密）实现。
+> 说明：1.1.0 实测通过安装/卸载、全部页面、二维码生成与轮询、备用线路取流与真实播放（播放器实播 01:57 剧集成功）。**真实手机扫码确认登录**因无可用手机未在开发环境完整走通，登录成功后的界面以模拟数据验证渲染；官方解密直链在开发网络下仍返回空响应，由官网备用线路兜底播放。
 
 ## 电视版（Android TV）
 
@@ -63,9 +67,9 @@
 │   └── kotlin-tv/desktop/     # 新增：电脑版 Kotlin 后端（本地 HTTP API + 解密播放流）
 ├── hongguo-desktop/           # 新增：电脑版 Electron 外壳（主进程 / 预加载 / 原生 JS 界面 / 图标）
 ├── output/
-│   ├── HongguoTV-Setup-1.0.0.exe  # 电脑版安装包
+│   ├── HongguoTV-Setup-1.1.0.exe  # 电脑版安装包
 │   ├── 电脑版安装说明.md
-│   ├── screenshots/           # 电脑版界面截图
+│   ├── screenshots/           # 电脑版界面截图（首页 / 详情 / 播放器 / 扫码登录 / 云端记录）
 │   ├── 红果TV-0.37.7-tv.apk    # 已签名电视版发布包
 │   ├── 安装说明.md
 │   └── 公众号推文.md / .html   # 介绍文章
@@ -90,7 +94,7 @@ jlink --add-modules java.base,java.logging,java.xml,java.naming,java.net.http,jd
 # 3. 安装依赖并打包 NSIS 安装程序
 cd hongguo-desktop
 npm install
-npm run dist        # 产物：dist/HongguoTV-Setup-1.0.0.exe
+npm run dist        # 产物：dist/HongguoTV-Setup-1.1.0.exe
 ```
 
 调试：`npx electron .` 直接运行；`npx electron . --smoke-test --no-sandbox` 自动校验后端健康与首页渲染后退出。

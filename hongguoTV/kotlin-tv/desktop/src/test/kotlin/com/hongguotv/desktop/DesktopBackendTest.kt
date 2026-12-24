@@ -40,7 +40,9 @@ class DesktopBackendTest {
         val repo = ContentRepository()
         val hub = PlaybackHub(repo)
         hub.registerForTest("tok123", FakeSource(payload))
-        val server = ApiServer(repo, Store(File(dataDir, "library.json")), hub)
+        val store = Store(File(dataDir, "library.json"))
+        val account = AccountHub(File(dataDir, "account.json"), store)
+        val server = ApiServer(repo, store, hub, account)
         val port = server.start(0)
         try {
             var con = URL("http://127.0.0.1:$port/play/tok123").openConnection() as HttpURLConnection
@@ -63,10 +65,34 @@ class DesktopBackendTest {
 
             con = URL("http://127.0.0.1:$port/play/nope").openConnection() as HttpURLConnection
             assertEquals(404, con.responseCode)
+
+            con = URL("http://127.0.0.1:$port/api/account").openConnection() as HttpURLConnection
+            assertEquals(200, con.responseCode)
+            val status = JSONObject(con.inputStream.readBytes().toString(Charsets.UTF_8))
+            assertEquals(false, status.getBoolean("signedIn"))
+            assertEquals("未登录", status.getString("statusText"))
         } finally {
             server.stop()
             hub.close()
+            account.close()
             repo.http.connectionPool.evictAll()
+        }
+    }
+
+    @Test
+    fun accountRequiresLoginForCloudData() {
+        val dir = Files.createTempDirectory("hg-account-test").toFile()
+        val store = Store(File(dir, "library.json"))
+        val account = AccountHub(File(dir, "account.json"), store)
+        try {
+            val status = account.status()
+            assertEquals(false, status.getBoolean("signedIn"))
+            val error = runCatching { account.cloudHistory() }.exceptionOrNull()
+            assertEquals("请先登录红果账号", error?.message)
+            val syncError = runCatching { account.sync("history") }.exceptionOrNull()
+            assertEquals("请先登录红果账号", syncError?.message)
+        } finally {
+            account.close()
         }
     }
 

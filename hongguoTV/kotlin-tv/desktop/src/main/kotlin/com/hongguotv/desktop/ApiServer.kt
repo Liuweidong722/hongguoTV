@@ -47,7 +47,8 @@ class ApiServer(
     private val repo: ContentRepository,
     private val store: Store,
     private val playback: PlaybackHub,
-    private val version: String = "1.0.0",
+    private val account: AccountHub,
+    private val version: String = "1.1.0",
 ) {
     private var server: HttpServer? = null
 
@@ -84,6 +85,18 @@ class ApiServer(
                 path == "/api/detail" -> sendJson(ex, 200, repo.detail(q["id"] ?: throw ApiException("缺少剧集编号")).toJson())
                 path == "/api/play" -> sendJson(ex, 200, playback.open(q["id"] ?: throw ApiException("缺少剧集编号"), q["quality"]?.toIntOrNull() ?: 1080))
                 path == "/api/library" -> sendJson(ex, 200, store.library())
+                // 红果账号：扫码登录、云端历史 / 收藏、本机记录同步
+                path == "/api/account" -> sendJson(ex, 200, account.status())
+                path == "/api/account/qr" && method == "POST" -> sendJson(ex, 200, account.startQr())
+                path == "/api/account/qr/poll" -> sendJson(ex, 200, account.pollQr(q["session"].orEmpty()))
+                path == "/api/account/logout" && method == "POST" -> sendJson(ex, 200, account.logout())
+                path == "/api/account/refresh" && method == "POST" -> sendJson(ex, 200, account.refresh())
+                path == "/api/account/history" -> sendJson(ex, 200, account.cloudHistory(force = q["refresh"] == "1"))
+                path == "/api/account/favorites" -> sendJson(ex, 200, account.cloudFavorites(force = q["refresh"] == "1"))
+                path == "/api/account/sync" && method == "POST" -> {
+                    val what = readJson(ex).optString("what", "history")
+                    sendJson(ex, 200, account.sync(if (what == "favorites") "favorites" else "history"))
+                }
                 path == "/api/history" && method == "POST" -> {
                     store.recordHistory(readJson(ex))
                     sendJson(ex, 200, JSONObject().put("ok", true))

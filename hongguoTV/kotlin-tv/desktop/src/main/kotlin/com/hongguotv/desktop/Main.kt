@@ -31,7 +31,8 @@ fun main(args: Array<String>) {
     val repo = ContentRepository()
     val store = Store(File(dataDir, "library.json"))
     val playback = PlaybackHub(repo)
-    val server = ApiServer(repo, store, playback)
+    val account = AccountHub(File(dataDir, "account.json"), store)
+    val server = ApiServer(repo, store, playback, account)
     val bound = server.start(port)
 
     println("HONGGO_READY port=$bound")
@@ -41,6 +42,7 @@ fun main(args: Array<String>) {
     Runtime.getRuntime().addShutdownHook(Thread {
         runCatching { server.stop() }
         runCatching { playback.close() }
+        runCatching { account.close() }
         runCatching { repo.http.connectionPool.evictAll() }
         latch.countDown()
     })

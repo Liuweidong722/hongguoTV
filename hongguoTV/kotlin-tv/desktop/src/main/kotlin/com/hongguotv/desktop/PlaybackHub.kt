@@ -8,6 +8,10 @@ import com.hongguotv.core.PlaybackThrottledException
 import com.hongguotv.core.RemoteVideo
 import com.hongguotv.core.StreamInfo
 import com.hongguotv.core.UnplayableVideoException
+import com.hongguotv.core.VendorConstants
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
@@ -33,6 +37,9 @@ private class RemoteVideoSource(private val video: RemoteVideo) : VideoSource {
 /**
  * 播放会话管理：调用 core 的取址 + 解密链路（与电视端同一套 [RemoteVideo] / MediaCrypto），
  * 把解密后的 MP4 通过本机 HTTP 的 /play/{token} 交给 Chromium 的 <video> 播放。
+ *
+ * 官方取址接口返回空响应 / 限流 / 只有 bytevc2 时，自动降级到官网播放器自己的
+ * fallback-play-info 接口取普通 MP4 直链（官网自有服务，不受官方取址风控冷却影响）。
  */
 class PlaybackHub(private val repo: ContentRepository) : Closeable {
     internal class Session(
@@ -57,28 +64,46 @@ class PlaybackHub(private val repo: ContentRepository) : Closeable {
     /** 取一集的播放地址并创建本机会话，返回清晰度阶梯和 /play/ 地址。 */
     fun open(episodeId: String, maxQuality: Int): JSONObject {
         if (!episodeId.matches(Regex("[0-9A-Za-z_\\-]{1,64}"))) throw PlaybackException("剧集编号不合法")
-        val tiers = try {
-            repo.ladder(episodeId)
-        } catch (e: PlaybackThrottledException) {
-            val seconds = ((e.remainingMs + 999) / 1000).coerceAtLeast(1)
-            throw PlaybackException("官方播放接口限流中，约 $seconds 秒后恢复，请稍后重试")
-        } catch (e: Exception) {
-            throw PlaybackException(friendly(e))
-        }
-        val normal = tiers.filter { it.codec.lowercase() !in setOf("bytevc2", "bvc2") }
-        if (normal.isEmpty()) throw PlaybackException("本集只有 bytevc2 编码片源，电脑端暂不支持，请换一集或在电视端观看")
-        val chosen = pick(normal, maxQuality)
 
-        // 同一时间只保留一个播放会话，切换剧集/清晰度时释放旧会话的下载线程
-        currentToken?.let { old -> sessions.remove(old)?.let { s -> runCatching { s.source.close() } } }
-        val video = RemoteVideo(repo.http, chosen)
-        val source = RemoteVideoSource(video)
+        var primaryError: Throwable? = null
+        var tiers: List<StreamInfo> = emptyList()
         try {
-            video.prepare()
-        } catch (e: Exception) {
-            runCatching { video.close() }
-            throw PlaybackException("视频流加载失败：${friendly(e)}")
+            tiers = repo.ladder(episodeId)
+        } catch (e: Throwable) {
+            primaryError = e
         }
+        var normal = tiers.filter { it.codec.lowercase() !in setOf("bytevc2", "bvc2") }
+        var fallbackUsed = false
+        if (normal.isEmpty()) {
+            val web = fetchWebFallback(episodeId)
+            if (web != null) {
+                normal = listOf(web)
+                fallbackUsed = true
+            } else {
+                throw mapError(primaryError ?: UnplayableVideoException("本集只有 bytevc2 编码片源，电脑端暂不支持，请换一集或在电视端观看"))
+            }
+        }
+        var chosen = pick(normal, maxQuality)
+
+        // 先准备新流，成功后再释放旧会话，失败时不影响正在播放的旧会话
+        var prepared = prepareVideo(chosen)
+        if (prepared == null && !fallbackUsed) {
+            // 官方直链准备失败（403 / 容器异常等）时也尝试官网备用线路
+            val web = fetchWebFallback(episodeId)
+            if (web != null) {
+                val retry = prepareVideo(web)
+                if (retry != null) {
+                    prepared = retry
+                    chosen = web
+                    normal = listOf(web)
+                    fallbackUsed = true
+                }
+            }
+        }
+        val video = prepared ?: throw PlaybackException("视频流加载失败：${friendly(primaryError)}")
+
+        currentToken?.let { old -> sessions.remove(old)?.let { s -> runCatching { s.source.close() } } }
+        val source = RemoteVideoSource(video)
         val token = UUID.randomUUID().toString().replace("-", "")
         sessions[token] = Session(token, source, chosen, normal)
         currentToken = token
@@ -93,7 +118,52 @@ class PlaybackHub(private val repo: ContentRepository) : Closeable {
             .put("codec", chosen.codec)
             .put("total", source.total)
             .put("tiers", tierArr)
+            .put("fallback", fallbackUsed)
     }
+
+    private fun prepareVideo(info: StreamInfo): RemoteVideo? {
+        val video = RemoteVideo(repo.http, info)
+        return try {
+            video.prepare()
+            video
+        } catch (e: Throwable) {
+            runCatching { video.close() }
+            null
+        }
+    }
+
+    /**
+     * 官网播放器自有取链接口：返回普通 MP4 直链（不加密，key = null）。
+     * 该服务不受官方取址接口的匿名设备额度与风控冷却影响，作为限流时的备用线路。
+     */
+    private fun fetchWebFallback(episodeId: String): StreamInfo? {
+        if (!episodeId.matches(Regex("[0-9A-Za-z_\\-]{1,64}"))) return null
+        return runCatching {
+            val payload = JSONObject().put("item_id", episodeId).put("force_refresh", false).toString()
+            val request = Request.Builder()
+                .url("https://hongguoduanju.com/api/video/protected/fallback-play-info?aid=8662")
+                .header("User-Agent", VendorConstants.VIDEO_UA)
+                .header("Accept-Language", "zh-CN,zh;q=0.9")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            repo.http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@runCatching null
+                val text = response.body?.string().orEmpty()
+                if (text.isBlank()) return@runCatching null
+                val json = JSONObject(text)
+                val ok = json.optJSONObject("base_resp")?.optInt("StatusCode", -1) == 0
+                val url = cleanWebUrl(json.optString("main_url"))
+                if (!ok || !url.startsWith("https://")) return@runCatching null
+                StreamInfo(url, null, "官网线路", "h264", 360)
+            }
+        }.getOrNull()
+    }
+
+    private fun cleanWebUrl(value: String): String = value
+        .replace("\\/", "/")
+        .replace("\\u002F", "/", ignoreCase = true)
+        .replace("\\u0026", "&")
+        .replace("&amp;", "&")
 
     /** 优先选 H.264 档位（Chromium 兼容性最好），在不超过 maxQuality 的档位里取最高。 */
     fun pick(tiers: List<StreamInfo>, maxQuality: Int): StreamInfo {
@@ -121,7 +191,21 @@ class PlaybackHub(private val repo: ContentRepository) : Closeable {
         sessions.clear()
     }
 
-    private fun friendly(e: Throwable): String = when (e) {
+    private fun mapError(e: Throwable): PlaybackException = PlaybackException(
+        when (e) {
+            is PlaybackThrottledException -> {
+                val seconds = ((e.remainingMs + 999) / 1000).coerceAtLeast(1)
+                "官方播放接口限流中（约 $seconds 秒后恢复），官网备用线路也未能取到片源，请稍后重试"
+            }
+            is EmptyPlaybackResponseException -> "官方播放接口暂时返回空响应，官网备用线路也未能取到片源，请稍后重试"
+            is PlaybackRateLimitedException -> "请求过于频繁，请稍后重试"
+            is UnplayableVideoException -> e.message?.takeIf { it.isNotBlank() } ?: "本集片源暂不可用"
+            else -> friendly(e)
+        },
+    )
+
+    private fun friendly(e: Throwable?): String = when (e) {
+        null -> "未知错误"
         is PlaybackThrottledException -> "官方播放接口限流中，请稍后重试"
         is EmptyPlaybackResponseException -> "官方播放接口暂时返回空响应（可能被限流或当前网络环境受限），请稍后重试"
         is PlaybackRateLimitedException -> "请求过于频繁，请稍后重试"

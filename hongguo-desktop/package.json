@@ -1,7 +1,7 @@
 {
   "name": "hongguotv-desktop",
   "productName": "红果TV",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "红果短剧电脑版：Windows 桌面客户端（Electron + Kotlin 内核）",
   "main": "main.js",
   "author": "Liuweidong722",
