@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src https: http: data:; media-src http://127.0.0.1:* blob:; connect-src http://127.0.0.1:*;">
+<title>红果TV · 电脑版</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-logo" data-icon="play"></div>
+      <div class="brand-text">
+        <div class="brand-name">红果TV</div>
+        <div class="brand-sub">电脑版 · 短剧大屏看</div>
+      </div>
+    </div>
+    <nav class="nav" id="nav">
+      <button class="nav-item" data-nav="home"><span class="nav-ico" data-icon="home"></span><span>首页</span></button>
+      <button class="nav-item" data-nav="real"><span class="nav-ico" data-icon="film"></span><span>真人剧</span></button>
+      <button class="nav-item" data-nav="comic"><span class="nav-ico" data-icon="book"></span><span>漫剧</span></button>
+      <button class="nav-item" data-nav="ai"><span class="nav-ico" data-icon="cpu"></span><span>AI 剧</span></button>
+      <button class="nav-item" data-nav="rank"><span class="nav-ico" data-icon="chart"></span><span>榜单</span></button>
+      <button class="nav-item" data-nav="search"><span class="nav-ico" data-icon="search"></span><span>搜索</span></button>
+      <button class="nav-item" data-nav="library"><span class="nav-ico" data-icon="heart"></span><span>我的</span></button>
+    </nav>
+    <div class="sidebar-foot">
+      <button class="nav-item" id="btn-settings"><span class="nav-ico" data-icon="gear"></span><span>设置</span></button>
+      <div class="ver" id="ver">v1.0.0 · 仅供学习交流</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="topbar-title" id="topbar-title">首页</div>
+      <form class="searchbox" id="global-search">
+        <span class="searchbox-ico" data-icon="search"></span>
+        <input id="global-search-input" type="search" placeholder="搜索短剧、题材…" autocomplete="off" spellcheck="false">
+      </form>
+    </header>
+    <div class="content" id="content"></div>
+  </main>
+</div>
+
+<div id="detail" class="detail-layer hidden"></div>
+
+<div id="player" class="player-layer hidden">
+  <video id="video" playsinline preload="auto"></video>
+
+  <div class="p-top">
+    <button class="icon-btn" id="p-back" title="返回 (Esc)" data-icon="back"></button>
+    <div class="p-title">
+      <div class="p-series" id="p-series"></div>
+      <div class="p-ep" id="p-ep"></div>
+    </div>
+    <div class="p-qbadge" id="p-qbadge"></div>
+  </div>
+
+  <div class="p-center">
+    <div class="p-loading" id="p-loading">
+      <div class="spinner"></div>
+      <div id="p-loading-text">正在获取播放地址…</div>
+    </div>
+    <div class="p-error hidden" id="p-error">
+      <div class="p-error-icon">!</div>
+      <div class="p-error-text" id="p-error-text"></div>
+      <div class="p-error-actions">
+        <button class="btn btn-primary" id="p-retry">重试</button>
+        <button class="btn btn-ghost" id="p-error-back">返回</button>
+      </div>
+    </div>
+    <div class="p-ended hidden" id="p-ended">
+      <div class="p-ended-title" id="p-ended-text">已播完最后一集</div>
+      <div class="p-error-actions">
+        <button class="btn btn-primary" id="p-replay">重播本集</button>
+        <button class="btn btn-ghost" id="p-ended-back">返回详情</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="p-bottom" id="p-bottom">
+    <div class="p-progress-wrap">
+      <input type="range" id="p-range" class="p-range" min="0" max="1000" step="1" value="0" aria-label="播放进度">
+    </div>
+    <div class="p-controls">
+      <div class="p-left">
+        <button class="icon-btn" id="p-prev" title="上一集" data-icon="prev"></button>
+        <button class="icon-btn big" id="p-toggle" title="播放 / 暂停 (空格)" data-icon="play"></button>
+        <button class="icon-btn" id="p-next" title="下一集" data-icon="next"></button>
+        <span class="p-time"><span id="p-cur">00:00</span><span class="p-time-sep">/</span><span id="p-dur">00:00</span></span>
+      </div>
+      <div class="p-right">
+        <select id="p-quality" class="p-select" title="清晰度"></select>
+        <select id="p-speed" class="p-select" title="倍速">
+          <option value="0.75">0.75x</option>
+          <option value="1" selected>1.0x</option>
+          <option value="1.25">1.25x</option>
+          <option value="1.5">1.5x</option>
+          <option value="2">2.0x</option>
+        </select>
+        <button class="text-btn" id="p-eps">选集</button>
+        <button class="icon-btn" id="p-full" title="全屏 (F)" data-icon="full"></button>
+      </div>
+    </div>
+  </div>
+
+  <aside class="p-drawer" id="p-drawer">
+    <div class="p-drawer-head">
+      <div>
+        <div class="p-drawer-title" id="p-drawer-title">选集</div>
+        <div class="p-drawer-sub" id="p-drawer-sub"></div>
+      </div>
+      <button class="icon-btn" id="p-drawer-close" title="关闭" data-icon="close"></button>
+    </div>
+    <div class="p-drawer-list" id="p-drawer-list"></div>
+  </aside>
+</div>
+
+<div id="modal" class="modal-layer hidden"></div>
+<div id="toast" class="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

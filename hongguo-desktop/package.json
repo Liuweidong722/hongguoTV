@@ -1,0 +1,69 @@
+{
+  "name": "hongguotv-desktop",
+  "productName": "红果TV",
+  "version": "1.0.0",
+  "description": "红果短剧电脑版：Windows 桌面客户端（Electron + Kotlin 内核）",
+  "main": "main.js",
+  "author": "Liuweidong722",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "smoke": "electron . --smoke-test",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.hongguotv.desktop",
+    "productName": "红果TV",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "backend/lib",
+        "to": "backend/lib"
+      },
+      {
+        "from": "backend/runtime",
+        "to": "backend/runtime"
+      }
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "HongguoTV-Setup-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "红果TV",
+      "uninstallDisplayName": "红果TV 电脑版",
+      "installerLanguages": [
+        "zh_CN"
+      ],
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

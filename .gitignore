@@ -12,6 +12,16 @@ hongguoTV/kotlin-tv/.kotlin/
 hongguoTV/kotlin-tv/build/
 hongguoTV/kotlin-tv/app/build/
 hongguoTV/kotlin-tv/core/build/
+hongguoTV/kotlin-tv/desktop/build/
 hongguoTV/kotlin-tv/local.properties
+
+# 电脑版（Electron）：依赖、打包产物、从构建目录拷入的运行时
+hongguo-desktop/node_modules/
+hongguo-desktop/dist/
+hongguo-desktop/backend/
+
 **/.idea/
 *.log
+
+# 安装包超过 GitHub 单文件 100MB 限制，作为 Release 附件发布
+output/*.exe
